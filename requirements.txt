@@ -1,0 +1,13 @@
+streamlit
+python-dotenv
+groq
+langchain
+langchain-core
+langchain-groq
+langchain-huggingface
+sentence-transformers
+langgraph
+langsmith
+pinecone
+neo4j
+pydantic
