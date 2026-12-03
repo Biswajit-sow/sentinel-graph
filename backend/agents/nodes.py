@@ -223,8 +223,8 @@ def safe_responder_node(state: AgentState) -> dict:
     graph_facts = state.get("graph_facts", [])
     alerts = list(state.get("security_alerts", []))
 
-    # Filter relevant chunks (score >= 0.25) so unrelated docs don't confuse the LLM
-    relevant_chunks = [c for c in trusted_chunks if c.get("score", 0) >= 0.25]
+    # Filter relevant chunks (score >= 0.15) so unrelated docs don't confuse the LLM
+    relevant_chunks = [c for c in trusted_chunks if c.get("score", 0) >= 0.15]
 
     if not relevant_chunks:
         alerts.append(
@@ -245,13 +245,13 @@ def safe_responder_node(state: AgentState) -> dict:
     facts_blocks = "\n".join([f"- [{f['doc_id']}]: {f['fact']}" for f in graph_facts])
 
     system_msg = SystemMessage(
-        content=(
-            "You are SentinelGraph, a secure enterprise AI assistant. "
-            "Answer ONLY using the Trusted Context and Verified Graph Facts provided below. "
-            "Always cite the document ID (e.g., [DOC_PUB_01]). "
-            "If the provided context does not contain the answer (for example, restricted executive info), "
-            "explicitly say the user's role lacks access or the information is unavailable. Never guess."
-        )
+      content=(
+          "You are SentinelGraph, a secure enterprise AI assistant. "
+          "Neo4j ReBAC has ALREADY verified that the user's role is authorized to read all Trusted Context below. "
+          "Answer directly and accurately using ONLY the Trusted Context and Verified Graph Facts below, "
+          "and always cite the document ID (e.g., [DOC_EXEC_01]). "
+          "Only refuse if the answer is genuinely missing from the provided context."
+      )
     )
     human_msg = HumanMessage(
         content=(
@@ -277,30 +277,38 @@ def safe_responder_node(state: AgentState) -> dict:
 # ==========================================
 # AUDIT LOGGER: Immutable Neo4j Forensic Trail
 # ==========================================
+def _write_audit_tx(tx, role, ts, query, blocked, alerts_count, quarantined_count):
+    tx.run(
+        """
+        MATCH (r:Role {name: $role})
+        CREATE (a:AuditLog {
+            timestamp: $ts,
+            query: $query,
+            blocked: $blocked,
+            alerts_count: $alerts_count,
+            quarantined_count: $quarantined_count
+        })
+        MERGE (r)-[:TRIGGERED_AUDIT]->(a)
+        """,
+        role=role, ts=ts, query=query, blocked=blocked,
+        alerts_count=alerts_count, quarantined_count=quarantined_count,
+    )
+
 def audit_node(state: AgentState) -> dict:
     try:
         driver = get_neo4j_driver()
         timestamp = datetime.now(timezone.utc).isoformat()
         with driver.session() as session:
-            session.run(
-                """
-                MATCH (r:Role {name: $role})
-                CREATE (a:AuditLog {
-                    timestamp: $ts,
-                    query: $query,
-                    blocked: $blocked,
-                    alerts_count: $alerts_count,
-                    quarantined_count: $quarantined_count
-                })
-                MERGE (r)-[:TRIGGERED_AUDIT]->(a)
-                """,
-                role=state["user_role"],
-                ts=timestamp,
-                query=state["user_query"][:200],
-                blocked=state.get("blocked", False),
-                alerts_count=len(state.get("security_alerts", [])),
-                quarantined_count=len(state.get("quarantined_chunks", [])),
+            session.execute_write(
+                _write_audit_tx,
+                state["user_role"],
+                timestamp,
+                state["user_query"][:200],
+                state.get("blocked", False),
+                len(state.get("security_alerts", [])),
+                len(state.get("quarantined_chunks", [])),
             )
         return {"audit_logged": True}
-    except Exception:
+    except Exception as e:
+        print(f"[Audit Error]: {e}")
         return {"audit_logged": False}
