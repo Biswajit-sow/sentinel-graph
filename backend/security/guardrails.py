@@ -33,7 +33,7 @@ def get_pinecone_index():
     return pc.Index(PINECONE_INDEX_NAME)
 
 
-def check_input_guardrails(user_query: str, similarity_threshold: float = 0.50) -> dict:
+def check_input_guardrails(user_query: str, similarity_threshold: float = 0.55) -> dict:
     """
     Checks incoming user query for direct prompt injection / jailbreaks.
     Returns: {"allowed": bool, "reason": str, "risk_type": str, "score": float}
